@@ -422,8 +422,8 @@ const GameSystem = {
             name: '轉生小林',
             description: '已到達 Lv.5 滿等（1,500 XP）。滿等後再獲得 XP 才會轉生。',
             action: '模擬滿等後獲得 XP',
-            before: { xp: 1500, coins: 300, shields: 0, streak: 5 },
-            after: { xp: 1510, coins: 505, shields: 0, streak: 6 },
+            before: { xp: 1500, reincarnationCount: 0, coins: 300, shields: 0, streak: 5 },
+            after: { xp: 1510, reincarnationCount: 1, coins: 505, shields: 0, streak: 6 },
             result: 'Lv.5 滿等時不會立刻轉生；再獲得 +10 XP 後轉生為 Lv.0 ★1，並獲得 +200 金幣與轉生徽章。'
         },
         historicalImport: {
@@ -441,6 +441,7 @@ const GameSystem = {
     defaultData(xp = 0, coins = 0) {
         return {
             xp,
+            reincarnationCount: 0,
             coins,
             coinsEarned: coins,
             shields: 0,
@@ -530,6 +531,10 @@ const GameSystem = {
             existing.lastStreakBadgeDay = Number.isFinite(existing.lastStreakBadgeDay) ? existing.lastStreakBadgeDay : 0;
             ensure('lastFreeDrawDate', '');
             ensure('hasImportedHistoricalRecords', false);
+            if (!Number.isInteger(existing.reincarnationCount) || existing.reincarnationCount < 0) {
+                existing.reincarnationCount = this.getReincarnationCount(existing.xp);
+                changed = true;
+            }
             existing.unlockedQuotes = Array.isArray(existing.unlockedQuotes)
                 ? [...new Set(existing.unlockedQuotes.filter(quote => typeof quote === 'string'))]
                 : [];
@@ -548,7 +553,7 @@ const GameSystem = {
                     rich: 0,
                     shield: 0,
                     library: 0,
-                    reincarnation: this.getReincarnationCount(existing.xp)
+                    reincarnation: existing.reincarnationCount
                 };
                 changed = true;
             }
@@ -557,7 +562,7 @@ const GameSystem = {
                 if (!Number.isFinite(existing.badgeCounts[id])) {
                     existing.badgeCounts[id] = legacyBadges.includes(id)
                         ? 1
-                        : id === 'reincarnation' ? this.getReincarnationCount(existing.xp) : 0;
+                        : id === 'reincarnation' ? existing.reincarnationCount : 0;
                     changed = true;
                 } else if (existing.badgeCounts[id] < 0) {
                     existing.badgeCounts[id] = 0;
@@ -595,6 +600,7 @@ const GameSystem = {
         const totalRecords = records.length;
         const initialData = this.defaultData(totalRecords * 10, totalRecords * 5);
         const reincarnations = this.getReincarnationCount(initialData.xp);
+        initialData.reincarnationCount = reincarnations;
         initialData.badgeCounts.first = this.countRecordedMonths(records);
         initialData.badgeCounts.streak = this.countRecordedStreakBadges(records);
         initialData.badgeCounts.reincarnation = reincarnations;
@@ -627,12 +633,13 @@ const GameSystem = {
             previousCoins = data.coins;
             wasImportedBefore = data.hasImportedHistoricalRecords === true;
             previousBadgeCounts = { ...data.badgeCounts };
-            const previousStar = this.getReincarnationCount(data.xp);
-            data.xp += addedRecordCount * 10;
+            let reincarnations = 0;
+            for (let index = 0; index < addedRecordCount; index += 1) {
+                reincarnations += this.addXP(data, 10);
+            }
             data.coins += addedRecordCount * 5;
             data.coinsEarned += addedRecordCount * 5;
 
-            const reincarnations = this.getReincarnationCount(data.xp) - previousStar;
             if (reincarnations > 0) {
                 const bonusCoins = reincarnations * 200;
                 data.coins += bonusCoins;
@@ -864,8 +871,7 @@ const GameSystem = {
             .filter(badge => data.badgeCounts[badge] > 0);
     },
 
-    getLevel(xp) {
-        const star = this.getReincarnationCount(xp);
+    getLevel(xp, star = 0) {
         const cycleXP = xp - star * 1500;
         if (cycleXP >= 1500) return { level: 5, star, name: '薄荷翠綠', min: 1500, max: 1500 };
         if (cycleXP >= 1000) return { level: 4, star, name: '清新天藍', min: 1000, max: 1500 };
@@ -879,13 +885,23 @@ const GameSystem = {
         return xp > 0 ? Math.floor((xp - 1) / 1500) : 0;
     },
 
-    getCycleXP(xp, level = this.getLevel(xp)) {
+    addXP(data, earnedXP) {
+        let reincarnations = 0;
+        while (data.xp - data.reincarnationCount * 1500 >= 1500) {
+            data.reincarnationCount += 1;
+            reincarnations += 1;
+        }
+        data.xp += earnedXP;
+        return reincarnations;
+    },
+
+    getCycleXP(xp, level = this.getLevel(xp, 0)) {
         return xp - level.star * 1500;
     },
 
     getAllowedTheme(themeId, data = this.getData()) {
         const theme = this.themes.find(item => item.id === themeId);
-        const level = this.getLevel(data.xp).level;
+        const level = this.getLevel(data.xp, data.reincarnationCount).level;
         if (theme && theme.level <= level) return theme.id;
 
         const savedTheme = this.themes.find(item => item.id === data.activeTheme && item.level <= level);
@@ -961,8 +977,7 @@ const GameSystem = {
                     data.lastStreakBadgeDay = data.streakDays;
                 }
             }
-            const previousStar = this.getReincarnationCount(data.xp);
-            const previousLevel = this.getLevel(data.xp).level;
+            const previousLevel = this.getLevel(data.xp, data.reincarnationCount).level;
             const previousBadgeCounts = { ...data.badgeCounts };
             let earnedXP = 10;
             if (category === 'normal') earnedXP = 20;
@@ -971,11 +986,9 @@ const GameSystem = {
             else if (category === 'stage1' || category === 'mild-high') earnedXP = 12;
 
             const earnedCoins = Math.round(earnedXP * 0.5);
-            data.xp += earnedXP;
+            const reincarnations = this.addXP(data, earnedXP);
             data.coins += earnedCoins;
             data.coinsEarned += earnedCoins;
-            const newStar = this.getReincarnationCount(data.xp);
-            const reincarnations = newStar - previousStar;
             if (reincarnations > 0) {
                 const bonusCoins = reincarnations * 200;
                 data.coins += bonusCoins;
@@ -994,7 +1007,7 @@ const GameSystem = {
             data.unlockedBadges = currentBadges;
             this.saveData(data, member);
             this.refreshUI({ shieldUsed: settlement.shieldsUsed > 0, newlyUnlockedBadges });
-            const newLevel = this.getLevel(data.xp);
+            const newLevel = this.getLevel(data.xp, data.reincarnationCount);
             const badgeNames = {
                 first: '初次見面',
                 streak: '七日之星',
@@ -1041,7 +1054,7 @@ const GameSystem = {
         if (!badge) return;
         try {
             const data = this.getData();
-            const level = this.getLevel(data.xp);
+            const level = this.getLevel(data.xp, data.reincarnationCount);
             badge.textContent = `Lv.${level.level}${level.star ? ` ★${level.star}` : ''}`;
             const selectedTheme = localStorage.getItem('blood_pressure_theme') || data.activeTheme;
             const allowedTheme = this.getAllowedTheme(selectedTheme, data);
@@ -1112,7 +1125,7 @@ const GameSystem = {
         const scenario = this.demoScenarios[this.demoScenarioId];
         if (!scenario) return;
         const state = this.demoSimulated ? scenario.after : scenario.before;
-        const level = this.getLevel(state.xp);
+        const level = this.getLevel(state.xp, state.reincarnationCount ?? 0);
         const cycleXP = this.getCycleXP(state.xp, level);
         const progress = level.max === level.min
             ? 100
